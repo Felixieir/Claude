@@ -1,0 +1,15 @@
+// Reichweite in Welteinheiten, hp/dmg Basiswerte Stufe 1. elem: phys|fire|ice|bolt|holy|arcane
+export const UNITS = {
+  sword:   { name: 'Schwertkämpfer', plural: 'Schwertkämpfer', from: 'barracks', req: 1, cap: 1, hp: 90, dmg: 11, as: 1.0, range: 1.8, speed: 4.2, armor: .1, elem: 'phys', cost: { gold: 40, food: 25 }, desc: 'Solider Nahkämpfer, hält die Front.' },
+  archer:  { name: 'Bogenschütze', plural: 'Bogenschützen', from: 'archery', req: 1, cap: 1, hp: 48, dmg: 10, as: 0.9, range: 15, speed: 4.2, armor: 0, elem: 'phys', ranged: 'arrow', cost: { gold: 50, wood: 40 }, desc: 'Schießt Pfeile auf weite Distanz.' },
+  spear:   { name: 'Speerträger', plural: 'Speerträger', from: 'barracks', req: 5, cap: 1, hp: 80, dmg: 15, as: 0.85, range: 3.0, speed: 4.4, armor: .08, elem: 'phys', bonus: { rider: 1.8, giant: 1.6 }, cost: { gold: 80, wood: 60 }, desc: 'Große Reichweite, stark gegen Riesen und Belagerung.' },
+  knight:  { name: 'Ritter', plural: 'Ritter', from: 'barracks', req: 12, cap: 2, hp: 260, dmg: 24, as: 0.9, range: 1.9, speed: 3.8, armor: .3, elem: 'phys', taunt: true, cost: { gold: 260, weapons: 6 }, desc: 'Schwer gepanzert, zieht Gegner auf sich.' },
+  mage:    { name: 'Magier', plural: 'Magier', from: 'magetower', req: 1, cap: 2, hp: 60, dmg: 26, as: 0.55, range: 13, speed: 3.8, armor: 0, elem: 'fire', ranged: 'fireball', splash: 2.6, cost: { gold: 300, mana: 8 }, desc: 'Feuerbälle mit Flächenschaden.' },
+  healer:  { name: 'Heilerin', plural: 'Heilerinnen', from: 'hospital', req: 1, cap: 2, hp: 70, dmg: 20, as: 0.7, range: 12, speed: 4.0, armor: 0, elem: 'holy', heals: true, ranged: 'heal', cost: { gold: 280, bread: 12 }, desc: 'Heilt verletzte Truppen und Helden.' },
+  cavalry: { name: 'Kavallerie', plural: 'Kavalleristen', from: 'stable', req: 1, cap: 2, hp: 190, dmg: 30, as: 0.9, range: 2.2, speed: 8.0, armor: .15, elem: 'phys', charge: 2.5, cost: { gold: 380, food: 200, weapons: 4 }, desc: 'Sehr schnell, Sturmangriff mit Rückstoß.' },
+  paladin: { name: 'Paladin', plural: 'Paladine', from: 'temple', req: 3, cap: 3, hp: 380, dmg: 38, as: 0.8, range: 2.0, speed: 4.0, armor: .35, elem: 'holy', aura: .03, cost: { gold: 900, silver: 60, weapons: 15 }, desc: 'Heiliger Krieger, heilt Verbündete in der Nähe.' },
+  catapult:{ name: 'Katapult', plural: 'Katapulte', from: 'workshop', req: 8, cap: 4, hp: 220, dmg: 120, as: 0.22, range: 24, speed: 2.4, armor: .1, elem: 'phys', ranged: 'boulder', splash: 4.2, minRange: 6, knock: 1.5, cost: { gold: 1200, planks: 120, iron: 60 }, desc: 'Gewaltiger Flächenschaden auf große Distanz.' },
+  dragon:  { name: 'Kampfdrache', plural: 'Kampfdrachen', from: 'dragoncave', req: 1, cap: 6, hp: 1200, dmg: 110, as: 0.6, range: 9, speed: 7, armor: .2, elem: 'fire', ranged: 'flame', splash: 3.2, fly: true, cost: { gold: 6000, essence: 5, food: 2500 }, desc: 'Fliegt über Mauern und speit Feuer.' },
+};
+export const UNIT_IDS = Object.keys(UNITS);
+export const FORMATIONS = { ring: 'Schutzring', front: 'Frontlinie', focus: 'Bannerpunkt' };

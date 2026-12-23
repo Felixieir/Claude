@@ -1,0 +1,42 @@
+// Verbesserungen, Forschung, Segen, Truppen, Missionen, Erfolge
+import { G, world, pay, canPay, gain, stat, statMax } from './ctx.js'; import { emit } from '../core/bus.js'; import { UPGRADES, UP_IDS } from '../data/upgrades.js'; import { RESEARCH, RESEARCH_IDS } from '../data/research.js'; import { BOONS, BOON_IDS, BOON_RAR } from '../data/boons.js'; import { ACHIEVEMENTS } from '../data/achievements.js'; import { MAIN, SIDE } from '../data/missions.js'; import { UNITS, UNIT_IDS } from '../data/units.js';
+import { cut, add, mul, recompute } from './stats.js'; import { geoCost, geoMax, safe, powSafe } from '../core/num.js'; import { castleLvl, countOf } from './buildings.js'; import { armyUsed } from './combat.js'; import { weighted } from '../core/rng.js'; import { waveCount } from './scale.js';
+// ── Verbesserungen ──
+const UPG = { crowns: 1, stars: 1, sparks: 1, seals: 1 };
+export const upLvl = id => G.s.up[id] || 0;
+export function reqOk(r) { const n = +r.slice(1); switch (r[0]) { case 'c': return castleLvl() >= n; case 'w': return G.s.run.best >= n; case 'e': return G.s.era >= n; case 'p': return G.s.prest.n[n - 1] > 0; } }
+export const reqText = r => ({ c: 'Schloss Stufe ', w: 'Welle ', e: 'Zeitalter ', p: 'Prestige ' }[r[0]] + r.slice(1));
+export function upgCost(id, n = 1) { const u = UPGRADES[id], l = upLvl(id), m = u.cat === 'pre' ? 1 : cut('cost.upg', .3), o = {}; for (const r in u.cost) o[r] = Math.ceil(geoCost(u.cost[r] * m, u.g, l, n)); return o; }
+export const upgRoom = id => { const u = UPGRADES[id]; return u.max ? u.max - upLvl(id) : 1e6; };
+export function upgN(id, mode) { const room = upgRoom(id); if (mode !== 'max') return Math.max(1, Math.min(mode, room)); const u = UPGRADES[id], c = upgCost(id, 1), l = upLvl(id); let n = room; for (const r in c) n = Math.min(n, geoMax(c[r] / powSafe(u.g, l), u.g, l, G.s.res[r])); n = Math.max(1, n); while (n > 1 && !canPay(upgCost(id, n))) n--; return n; }
+export function buyUpg(id, mode = 1, silent) { const u = UPGRADES[id]; if (!reqOk(u.req) || upgRoom(id) <= 0) return false; const n = upgN(id, mode); if (!pay(upgCost(id, n))) return false; G.s.up[id] = upLvl(id) + n; stat('upgrades', n); if (u.cost.crowns) stat('crownUps', n); G.dirty = true; G.armyDirty = true; emit('upg', id); if (!silent) emit('sfx', 'buy'); return true; }
+// ── Forschung ──
+export const resLvl = id => G.s.research[id] || 0;
+export function resState(id) { const r = RESEARCH[id], l = resLvl(id); if (l && !r.inf) return 'done'; const ok = !r.req.length || (r.any ? r.req.some(q => resLvl(q)) : r.req.every(q => resLvl(q))); return ok ? 'open' : 'locked'; }
+export const resCost = id => { const r = RESEARCH[id]; return { fp: Math.ceil(r.cost * (r.g ? powSafe(r.g, resLvl(id)) : 1) * cut('cost.research', .25)) }; };
+export function doResearch(id, silent) { if (resState(id) !== 'open' || !pay(resCost(id))) return false; const r = RESEARCH[id]; G.s.research[id] = resLvl(id) + 1; if (resLvl(id) === 1) { G.s.run.researched++; statMax('researchedRun', G.s.run.researched); statMax('researched', Object.keys(G.s.research).length); } if (r.key) { G.s.era = Math.max(G.s.era, r.era + 1); statMax('era', G.s.era); if (r.era > 0) emit('era', G.s.era, r); } G.dirty = true; G.armyDirty = true; emit('researched', id); if (!silent) emit('sfx', 'research'); return true; }
+// ── Segen ──
+export function offerBoons() { const s = G.s, n = 3 + add('boon.choice'), pool = BOON_IDS.filter(b => (s.boons[b] || 0) < BOONS[b].max), out = []; while (out.length < n && pool.length) { const id = weighted(pool, b => BOON_RAR[BOONS[b].rar].w * (BOONS[b].rar ? 1 + s.run.best * .01 : 1) / pool.filter(q => BOONS[q].rar === BOONS[b].rar).length); out.push(id); pool.splice(pool.indexOf(id), 1); } if (!out.length) return; s.boonOffer = out; emit('boonOffer', out); }
+export function pickBoon(id) { const s = G.s; if (!s.boonOffer?.includes(id)) return false; s.boons[id] = (s.boons[id] || 0) + 1; s.boonOffer = null; stat('boons'); G.dirty = true; G.armyDirty = true; emit('boon', id); emit('sfx', 'reward'); return true; }
+export const rerollsLeft = () => add('boon.reroll') + 1 - G.s.rerolls;
+export function rerollBoons() { if (rerollsLeft() <= 0) return false; G.s.rerolls++; offerBoons(); return true; }
+// ── Truppen ──
+export const unitUnlocked = t => { const u = UNITS[t]; return world().b.some(b => b.t === u.from && b.done >= 1 && b.lvl >= u.req) || G.s.units[t].n > 0; };
+export function trainCost(t, n = 1) { const u = UNITS[t], o = {}, m = cut('cost.unit', .2); for (const r in u.cost) o[r] = Math.ceil(geoCost(u.cost[r] * m, 1.16, G.s.units[t].n, n)); return o; }
+export const trainMax = t => { const room = Math.floor((G.armyCap - armyUsed()) / UNITS[t].cap); let n = 0; while (n < room && n < 400 && canPay(trainCost(t, n + 1))) n++; return n; };
+export function train(t, mode = 1, silent) { if (!unitUnlocked(t)) return false; const room = Math.floor((G.armyCap - armyUsed()) / UNITS[t].cap), n = mode === 'max' ? trainMax(t) : Math.min(mode, room); if (n <= 0 || !pay(trainCost(t, n))) return false; G.s.units[t].n += n; stat('trained', n); G.armyDirty = true; emit('trained', t, n); if (!silent) emit('sfx', 'sword'); return true; }
+export function dismiss(t, n = 1) { const u = G.s.units[t]; u.n = Math.max(0, u.n - n); G.armyDirty = true; }
+export function unitUpCost(t, n = 1) { const u = UNITS[t], o = {}, l = G.s.units[t].lvl, m = cut('cost.unit', .2); for (const r in u.cost) o[r] = Math.ceil(geoCost(u.cost[r] * 1.5 * m, 1.17, l - 1, n)); return o; }
+export function unitUpN(t, mode) { if (mode !== 'max') return mode; const l = G.s.units[t].lvl - 1, c = unitUpCost(t, 1); let n = 1e6; for (const r in c) n = Math.min(n, geoMax(c[r] / powSafe(1.17, l), 1.17, l, G.s.res[r])); n = Math.max(1, n); while (n > 1 && !canPay(unitUpCost(t, n))) n--; return n; }
+export function upUnit(t, mode = 1, silent) { const n = unitUpN(t, mode); if (!pay(unitUpCost(t, n))) return false; G.s.units[t].lvl += n; stat('unitUps', n); G.armyDirty = true; if (!silent) emit('sfx', 'upgrade'); return true; }
+// ── Missionen & Erfolge ──
+const S = k => G.s.stats[k] || 0;
+export function checkVal(c) { switch (c[0]) { case 'build': return Math.min(c[2], world().b.filter(b => b.t === c[1] && b.done >= 1).length || (S('b_' + c[1]) && G.s.prest.n[0] ? c[2] : 0)); case 'level': return c[1] === 'castle' ? castleLvl() : world().b.reduce((m, b) => b.t === c[1] ? Math.max(m, b.lvl) : m, 0); case 'wave': return G.s.best; case 'army': return G.s.units[c[1]].n; case 'stat': return S(c[1]); case 'era': return Math.max(G.s.era, S('era')); } return 0; }
+export const checkGoal = c => c[0] === 'build' || c[0] === 'level' || c[0] === 'army' || c[0] === 'stat' ? c[2] : c[1];
+export const rewardScale = () => 1 + Math.max(G.rates.gold || 0, 1) * 30;
+export function claimMain() { const m = MAIN[G.s.main]; if (!m || checkVal(m.check) < checkGoal(m.check)) return false; for (const r in m.reward) gain(r, m.reward[r]); G.s.main++; stat('missions'); emit('missionDone', m); emit('sfx', 'reward'); return true; }
+export function fillSide() { const s = G.s; while (s.side.length < 3) { const pool = SIDE.filter(x => !s.side.some(y => y.k === x[0]) && !(x[0] === 'trades' && castleLvl() < 5) && !(x[0] === 'expeditions' && s.best < 8) && !(x[0] === 'ults' && s.best < 8) && !(x[0] === 'trained' && castleLvl() < 2)); const [k, text, base] = pool[Math.floor(Math.random() * pool.length)]; const n = Math.round(base * (1 + Math.min(12, s.stats.sideDone || 0) * .35)); s.side.push({ k, text, n, from: S(k), id: s.sideSeed++ }); } }
+export const sideVal = m => Math.max(0, S(m.k) - m.from);
+export function sideReward() { const g = Math.max(40, (G.gross.gold || 1) * 90); return { gold: Math.round(g), souls: Math.ceil(3 + Math.sqrt(G.s.best) * 2), fp: Math.ceil((G.gross.fp || .1) * 60 + 2) }; }
+export function claimSide(id) { const s = G.s, i = s.side.findIndex(m => m.id === id); if (i < 0 || sideVal(s.side[i]) < s.side[i].n) return false; const r = sideReward(); for (const k in r) gain(k, r[k]); s.side.splice(i, 1); stat('sideDone'); fillSide(); emit('missionDone', { name: 'Nebenmission', reward: r }); emit('sfx', 'reward'); return true; }
+export function checkAch() { const s = G.s; for (const a of ACHIEVEMENTS) if (!s.ach[a.id] && S(a.stat) >= a.n) { s.ach[a.id] = 1; gain('diamond', 1 + a.tier); gain('souls', 5 * (a.tier + 1)); G.dirty = true; emit('achievement', a); emit('sfx', 'achievement'); } }

@@ -1,0 +1,39 @@
+// Heldenbeschwörung, Erfahrung, Talente, Ausrüstung
+import { G, pay, canPay, stat, statMax, gain } from './ctx.js'; import { emit } from '../core/bus.js'; import { HEROES, HERO_IDS, RARITY, TALENTS } from '../data/heroes.js';
+import { ITEM_BASES, PREFIX, SUFFIX, AFFIX, SLOTS } from '../data/items.js'; import { mul, add, selfStats, itemPower, autoOn } from './stats.js'; import { heroXpNeed } from './scale.js'; import { safe, powSafe } from '../core/num.js'; import { weighted, pick } from '../core/rng.js';
+const R = Math.random;
+export const teamSlots = () => 2 + add('hero.slots');
+export const summonCost = () => ({ souls: Math.ceil(15 * powSafe(1.09, Math.min(G.s.summons, 60)) * powSafe(1.03, Math.max(0, G.s.summons - 60))) });
+export function rollRarity(luck = 1, min = 0) { return weighted(RARITY.filter(r => r.id >= min), r => r.w * Math.pow(luck, r.id * .75)).id; }
+export function addHero(id) { const s = G.s, h = s.heroes[id]; if (!h) { s.heroes[id] = { lvl: 1, xp: 0, stars: 0, sh: 0, tal: {}, eq: {} }; stat('heroes'); if (s.team.length < teamSlots()) s.team.push(id); emit('heroNew', id, true); } else { h.sh++; while (h.sh >= starNeed(h) && h.stars < 12) { h.sh -= starNeed(h); h.stars++; } emit('heroNew', id, false); } G.dirty = true; G.armyDirty = true; return { id, isNew: !h }; }
+export const starNeed = h => 1 + Math.floor(h.stars / 2);
+export function summonHero(n = 1, free) { const out = []; for (let i = 0; i < n; i++) { if (!free && !pay(summonCost())) break; G.s.summons++; let r = rollRarity(mul('loot.rare')); let pool = HERO_IDS.filter(h => HEROES[h].rar === r); while (!pool.length) { r--; pool = HERO_IDS.filter(h => HEROES[h].rar === r); } const fresh = pool.filter(h => !G.s.heroes[h]); out.push(addHero(fresh.length && R() < .7 ? pick(fresh) : pick(pool))); } if (out.length) emit('sfx', 'summon'); return out; }
+export function toggleTeam(id) { const t = G.s.team, i = t.indexOf(id); if (i >= 0) t.splice(i, 1); else { if (t.length >= teamSlots()) t.shift(); t.push(id); } G.dirty = true; G.armyDirty = true; emit('team'); }
+export function giveXp(amount) { for (const id of G.s.team) { const h = G.s.heroes[id]; h.xp = safe(h.xp + amount * mul('hero.xp') * (1 + selfStats(id).xp)); let up = 0; while (h.xp >= heroXpNeed(h.lvl) && up < 60) { h.xp -= heroXpNeed(h.lvl); h.lvl++; up++; } if (up) { G.armyDirty = true; statMax('heroLevel', h.lvl); emit('heroLevel', id, h.lvl); } } }
+export const talentPoints = id => { const h = G.s.heroes[id]; return Math.floor(h.lvl / 2) + (h.stars || 0) - Object.values(h.tal).reduce((a, b) => a + b, 0); };
+export const canTalent = (id, i) => { const h = G.s.heroes[id], tier = i % 4; return talentPoints(id) > 0 && (h.tal[i] || 0) < 5 && (tier === 0 || (h.tal[i - 1] || 0) >= 2); };
+export function learnTalent(id, i) { if (!canTalent(id, i)) return false; const h = G.s.heroes[id]; h.tal[i] = (h.tal[i] || 0) + 1; G.dirty = true; G.armyDirty = true; emit('sfx', 'upgrade'); return true; }
+export function resetTalents(id) { G.s.heroes[id].tal = {}; G.dirty = true; G.armyDirty = true; }
+// ── Gegenstände ──
+export function makeItem(lvl, minRar = 0, slot = null) {
+  slot = slot || pick(Object.keys(SLOTS)); const rar = rollRarity(mul('loot.rare') * (1 + Math.log10(1 + lvl) * .12), minRar), [bn, ic] = pick(ITEM_BASES[slot]), pool = AFFIX[slot].slice(), aff = [], n = 1 + Math.min(4, Math.ceil(rar / 2) + (R() < .3 ? 1 : 0));
+  const main = pool.shift(); aff.push([main[0], main[1] * (.9 + R() * .3)]); for (let i = 1; i < n && pool.length; i++) { const a = pool.splice(Math.floor(R() * pool.length), 1)[0]; aff.push([a[0], a[1] * (.7 + R() * .6)]); }
+  return { id: G.s.nextItem++, slot, ic, name: `${PREFIX[Math.min(7, rar)]} ${bn} ${pick(SUFFIX)}`.replace(/^(\S+?)e /, (m, p) => p + fem(bn) + ' '), rar, lvl: Math.max(1, 1), star: 0, aff, seed: Math.floor(R() * 1e6) };
+}
+const GEN = { Kurzschwert: 's', Langschwert: 's', Kriegsaxt: '', Streithammer: 'r', Jagdbogen: 'r', Runenstab: 'r', Dolchpaar: 's', Glefe: '', Zepter: 's', Sense: '', Lederwams: 's', Kettenhemd: 's', Plattenharnisch: 'r', Magierrobe: '', Schuppenpanzer: 'r', 'Wächterschild': 'r', Kronhelm: 'r', Siegelring: 'r', Bernsteinring: 'r', Schlangenring: 'r', Mondsteinring: 'r', Seelenband: 's', Drachenauge: 's', 'Uralter Kelch': 'r', Sternkompass: 'r', 'Schädel des Propheten': 'r', 'Buch der Zeit': 's', 'Phönixfeder': '', Kristallherz: 's', 'Horn der Titanen': 's' };
+const fem = b => 'e' + (GEN[b] ?? '');
+export function addItem(it) { const s = G.s; if (autoOn('salvage') && it.rar < s.auto.salvageBelow) { salvageGain(it); stat('salvaged'); stat('items'); return null; } if (s.items.length >= 160) { const w = s.items.filter(i => !equippedBy(i.id) && !i.lock).sort((a, b) => a.rar - b.rar || a.lvl - b.lvl)[0]; if (w) salvage(w.id, true); } s.items.push(it); stat('items'); emit('item', it); return it; }
+export const equippedBy = id => { for (const h in G.s.heroes) for (const k in G.s.heroes[h].eq) if (G.s.heroes[h].eq[k] === id) return h; return null; };
+export function equip(hid, itemId) { const it = G.s.items.find(i => i.id === itemId); if (!it) return; const o = equippedBy(itemId); if (o) delete G.s.heroes[o].eq[it.slot]; G.s.heroes[hid].eq[it.slot] = itemId; G.dirty = true; G.armyDirty = true; emit('sfx', 'sword'); }
+export function unequip(hid, slot) { delete G.s.heroes[hid].eq[slot]; G.dirty = true; G.armyDirty = true; }
+export function autoEquip(hid) { for (const slot in SLOTS) { let b = null, v = -1; for (const it of G.s.items) { if (it.slot !== slot) continue; const o = equippedBy(it.id); if (o && o !== hid) continue; const p = itemPower(it) * it.aff.reduce((a, x) => a + Math.abs(x[1]), 0); if (p > v) { v = p; b = it; } } if (b) G.s.heroes[hid].eq[slot] = b.id; } G.dirty = true; G.armyDirty = true; emit('sfx', 'sword'); }
+export const itemUpCost = it => { const m = mul('item.cost'), k = powSafe(1.32, it.lvl - 1) * (1 + it.rar * 1.4); return { iron: Math.ceil(30 * k * m), souls: Math.ceil(3 * k * m) }; };
+export const itemMax = it => 10 + it.rar * 5 + (it.star || 0) * 5;
+export function upItem(id) { const it = G.s.items.find(i => i.id === id); if (!it || it.lvl >= itemMax(it) || !pay(itemUpCost(it))) return false; it.lvl++; G.dirty = true; G.armyDirty = true; emit('sfx', 'hammer'); return true; }
+/** Drei gleiche (Platz + Seltenheit) → nächste Seltenheit; auf höchster Stufe: +1 Stern */
+export function combine(id) { const s = G.s, it = s.items.find(i => i.id === id); if (!it) return null; const m = mates(it); if (m.length < 2) return null; for (const x of m.slice(0, 2)) s.items.splice(s.items.indexOf(x), 1); if (it.rar < 7) { it.rar++; const pool = AFFIX[it.slot].filter(a => !it.aff.some(b => b[0] === a[0])); if (pool.length && it.aff.length < 5) { const a = pick(pool); it.aff.push([a[0], a[1] * (.8 + R() * .5)]); } it.name = it.name.replace(/^\S+/, PREFIX[it.rar].slice(0, -1) + (/^\S+?(e[rs]?)\s/.exec(it.name)?.[1] || 'e')); } else it.star = (it.star || 0) + 1; stat('combined'); G.dirty = true; G.armyDirty = true; emit('sfx', 'reward'); return it; }
+export const mates = it => G.s.items.filter(i => i !== it && i.slot === it.slot && i.rar === it.rar && !i.lock && !equippedBy(i.id));
+export const salvageValue = it => ({ iron: Math.ceil(25 * powSafe(2.6, it.rar) * (1 + it.lvl * .5)), souls: Math.ceil(2 * powSafe(2.4, it.rar) * (1 + it.lvl * .3)) });
+const salvageGain = it => { const v = salvageValue(it); for (const r in v) gain(r, v[r]); };
+export function salvage(id, silent) { const i = G.s.items.findIndex(x => x.id === id); if (i < 0 || equippedBy(id) || G.s.items[i].lock) return false; salvageGain(G.s.items[i]); G.s.items.splice(i, 1); stat('salvaged'); if (!silent) emit('sfx', 'sell'); return true; }
+export function salvageBelow(r) { let n = 0; for (const it of G.s.items.slice()) if (it.rar < r && salvage(it.id, true)) n++; if (n) emit('sfx', 'sell'); return n; }
